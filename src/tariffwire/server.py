@@ -33,6 +33,7 @@ _STATIC = {
 
 class TariffWireHandler(BaseHTTPRequestHandler):
     server_version = "TariffWire/0.1"
+    allow_web_monitor = False
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
@@ -45,6 +46,7 @@ class TariffWireHandler(BaseHTTPRequestHandler):
             self._json(
                 {
                     "name": "TariffWire",
+                    "web_monitor_enabled": self.allow_web_monitor,
                     "version": __version__,
                     "live_tariff_integration": False,
                     "jurisdiction": "Canada",
@@ -130,14 +132,24 @@ class TariffWireHandler(BaseHTTPRequestHandler):
         if content_type != "application/json":
             self._error(415, "Content-Type must be application/json")
             return
-        length = int(self.headers.get("Content-Length", "0") or 0)
+        if parsed.path == "/api/monitor/run" and not self.allow_web_monitor:
+            self._error(403, "Run the monitor from the operator CLI.")
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self._error(400, "Invalid Content-Length")
+            return
+        if length < 0:
+            self._error(400, "Invalid Content-Length")
+            return
         if length > 100_000:
             self._error(413, "Request body is too large")
             return
         raw = self.rfile.read(length) if length else b"{}"
         try:
             payload = json.loads(raw.decode("utf-8") or "{}")
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             self._error(400, "Body must be JSON")
             return
         if not isinstance(payload, dict):
@@ -205,7 +217,14 @@ class TariffWireHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
-def serve(host: str = "127.0.0.1", port: int = 8765) -> None:
-    httpd = ThreadingHTTPServer((host, port), TariffWireHandler)
+def serve(host: str = "127.0.0.1", port: int = 8765, *, allow_web_monitor: bool = False) -> None:
+    if allow_web_monitor and host != "127.0.0.1":
+        raise ValueError("Web monitoring can only be enabled on the local loopback server.")
+
+    class ReadingRoomHandler(TariffWireHandler):
+        pass
+
+    ReadingRoomHandler.allow_web_monitor = allow_web_monitor
+    httpd = ThreadingHTTPServer((host, port), ReadingRoomHandler)
     print(f"TariffWire reading room at http://{host}:{port}")
     httpd.serve_forever()

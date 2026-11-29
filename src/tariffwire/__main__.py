@@ -44,6 +44,8 @@ def main(argv: list[str] | None = None) -> int:
     serve_parser.add_argument("--host", default="127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=int(os.environ.get("TARIFFWIRE_PORT", "8765")))
 
+    serve_parser.add_argument("--allow-web-monitor", action="store_true", help="Allow monitoring from a private loopback-only browser")
+
     sub.add_parser("refresh-index", help="Re-read the public CBSA chapter index")
     sub.add_parser("monitor", help="Fingerprint the public watchlist")
 
@@ -57,7 +59,9 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.command == "serve":
-        serve(args.host, args.port)
+        if args.allow_web_monitor and args.host != "127.0.0.1":
+            serve_parser.error("--allow-web-monitor requires --host 127.0.0.1")
+        serve(args.host, args.port, allow_web_monitor=args.allow_web_monitor)
         return 0
     if args.command == "refresh-index":
         return _refresh_index()

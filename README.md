@@ -34,7 +34,7 @@ PYTHONPATH=src python3 -m tariffwire refresh-index
 PYTHONPATH=src python3 -m tariffwire monitor
 ```
 
-`refresh-index` re-reads the public CBSA chapter index and refuses to write a file that is not chapters 1 through 99. `monitor` fetches only the URLs in `data/watchlist.json`.
+`refresh-index` re-reads the public CBSA chapter index and refuses to write a file that is not chapters 1 through 99. `monitor` fetches only the URLs in `data/watchlist.json`. The Changes tab can display these saved reports. A private local session can enable the browser action with `serve --allow-web-monitor` on `127.0.0.1`; leave that flag disabled behind any shared reverse proxy.
 
 ## Read these before treating any number as current
 
