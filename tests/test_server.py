@@ -37,6 +37,7 @@ class ServerTests(unittest.TestCase):
         home = urlopen(f"http://127.0.0.1:{self.port}/", timeout=10)
         html = home.read().decode()
         self.assertIn("not a customs determination", html)
+        self.assertIn('name="description" content="Find Canadian customs tariff chapters', html)
         packet = self.request("/api/classify", {"description": "ceramic mug"})
         self.assertIsNone(packet["duty_rate"])
         self.assertIsNone(packet["tariff_classification"])

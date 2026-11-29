@@ -2,8 +2,11 @@ import json
 import unittest
 from datetime import datetime, timezone
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from tariffwire.monitor import _markers, run_check
+from tariffwire.monitor import _markers, _write_report, fetch_entry, run_check
 
 class FakeResponse(BytesIO):
     def __init__(self, body: bytes, status: int = 200):
@@ -51,6 +54,34 @@ class MonitorTests(unittest.TestCase):
         # Without a saved baseline, both runs report no_baseline. Compare hashes directly.
         self.assertNotEqual(first["observations"][0]["sha256"], second["observations"][0]["sha256"])
         self.assertNotIn("duty rate changed", json.dumps(second).lower())
+
+    def test_oversized_response_is_recorded_without_a_fingerprint(self):
+        entry = {"id": "check", "url": "https://example.test"}
+        with patch("tariffwire.monitor.MAX_RESPONSE_BYTES", 4):
+            observation = fetch_entry(entry, opener=lambda *args, **kwargs: FakeResponse(b"abcdef"))
+        self.assertFalse(observation["ok"])
+        self.assertIsNone(observation["sha256"])
+        self.assertIn("size limit", observation["error"])
+
+    def test_failed_check_cannot_establish_baseline(self):
+        with TemporaryDirectory() as directory:
+            baseline = Path(directory) / "baseline.json"
+            latest = Path(directory) / "latest.json"
+            with patch("tariffwire.monitor.MONITOR_BASELINE_PATH", baseline), patch("tariffwire.monitor.MONITOR_LATEST_PATH", latest):
+                failed = run_check(opener=lambda *args, **kwargs: FakeResponse(b"unavailable", status=503))
+                self.assertGreater(failed["failure_count"], 0)
+                self.assertFalse(baseline.exists())
+                self.assertEqual(json.loads(latest.read_text()), failed)
+                healthy = run_check(opener=lambda *args, **kwargs: FakeResponse(b"official content"))
+                self.assertTrue(baseline.exists())
+                self.assertTrue(all(row["change"] == "baseline_created" for row in healthy["observations"]))
+
+    def test_later_baseline_writer_preserves_existing_snapshot(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "baseline.json"
+            self.assertTrue(_write_report(path, {"first": True}, create_only=True))
+            self.assertFalse(_write_report(path, {"first": False}, create_only=True))
+            self.assertEqual(json.loads(path.read_text()), {"first": True})
 
     def test_markers_still_match_when_html_splits_the_phrase(self):
         found = _markers("<p>Act current to 2026-10-19 and last amended on <span>2026-09-01</span></p>")
