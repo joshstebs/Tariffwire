@@ -10,13 +10,17 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import os
 import re
 from datetime import datetime, timezone
+from tempfile import NamedTemporaryFile
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from tariffwire.paths import MONITOR_BASELINE_PATH, MONITOR_LATEST_PATH, WATCHLIST_PATH
+
+MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 USER_AGENT = "TariffWirePageCheck/0.1 (public regulatory reading room; +https://github.com/joshstebs/tariffwire_trade_assistant)"
 MARKER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -98,13 +102,15 @@ def fetch_entry(
     open_fn = opener or urlopen
     try:
         with open_fn(request, timeout=timeout) as response:
-            raw = response.read()
             status = getattr(response, "status", None) or response.getcode()
             final_url = response.geturl() if hasattr(response, "geturl") else entry["url"]
             content_type = ""
             headers = getattr(response, "headers", None)
             if headers is not None:
                 content_type = headers.get("Content-Type", "")
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                return _failed(entry, status, "Response exceeds the monitor size limit")
     except HTTPError as exc:
         return _failed(entry, exc.code, f"HTTP {exc.code}")
     except URLError as exc:
@@ -141,6 +147,28 @@ def _read_json(path) -> dict[str, Any] | None:
         return None
     with path.open(encoding="utf-8") as handle:
         return json.load(handle)
+
+
+def _write_report(path, report, *, create_only: bool = False) -> bool:
+    """Publish a complete snapshot and preserve the first baseline on races."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temporary = handle.name
+        try:
+            json.dump(report, handle, indent=2)
+            handle.write("\n")
+            handle.close()
+            if create_only:
+                try:
+                    os.link(temporary, path)
+                except FileExistsError:
+                    return False
+            else:
+                os.replace(temporary, path)
+            return True
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
 
 
 def run_check(
@@ -194,15 +222,11 @@ def run_check(
         "observations": observations,
     }
     if write:
-        MONITOR_LATEST_PATH.parent.mkdir(parents=True, exist_ok=True)
-        MONITOR_LATEST_PATH.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-        if baseline is None:
-            MONITOR_BASELINE_PATH.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-            for observation in report["observations"]:
-                if observation["change"] == "no_baseline" and observation["ok"]:
+        if baseline is None and observations and report["failure_count"] == 0:
+            if _write_report(MONITOR_BASELINE_PATH, report, create_only=True):
+                for observation in observations:
                     observation["change"] = "baseline_created"
-            MONITOR_LATEST_PATH.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-            MONITOR_BASELINE_PATH.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        _write_report(MONITOR_LATEST_PATH, report)
     return report
 
 

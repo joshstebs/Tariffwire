@@ -358,18 +358,20 @@ async function showChanges() {
   layout(
     "Change check",
     `<p>This checks whether the saved public pages still have the same bytes. A change is a reason to re-read the page. It is not a list of amended duty rates, and it is not a live tariff feed.</p>
-     <button id="run-check" type="button">Check the public pages now</button>
+     ${state.meta?.web_monitor_enabled
+        ? '<button id="run-check" type="button">Check the public pages now</button>'
+        : '<p>Checks are run by the reading room operator.</p>'}
      <div id="monitor">${monitorTable(report)}</div>`
   );
-  document.querySelector("#run-check").addEventListener("click", async (buttonEvent) => {
+  document.querySelector("#run-check")?.addEventListener("click", async (buttonEvent) => {
     const button = buttonEvent.currentTarget;
     button.disabled = true;
     button.textContent = "Checking public pages…";
     try {
       const fresh = await api("/api/monitor/run", { method: "POST", body: "{}" });
-      document.querySelector("#monitor").innerHTML = monitorTable(fresh);
+      if (button.isConnected) document.querySelector("#monitor").innerHTML = monitorTable(fresh);
     } catch (error) {
-      document.querySelector("#monitor").innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
+      if (button.isConnected) document.querySelector("#monitor").innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`;
     } finally {
       button.disabled = false;
       button.textContent = "Check the public pages now";

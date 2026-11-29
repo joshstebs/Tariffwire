@@ -189,6 +189,28 @@ class PostContentTypeTests(unittest.TestCase):
                     urlopen(request, timeout=10)
                 self.assertEqual(caught.exception.code, 415)
 
+    def test_default_server_rejects_browser_monitor_without_making_a_request(self):
+        request = Request(
+            f"http://127.0.0.1:{self.port}/api/monitor/run",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+        )
+        with mock.patch("tariffwire.server.run_check") as run:
+            with self.assertRaises(HTTPError) as caught:
+                urlopen(request, timeout=10)
+            self.assertEqual(caught.exception.code, 403)
+            run.assert_not_called()
+
+    def test_research_aid_rejects_invalid_utf8(self):
+        request = Request(
+            f"http://127.0.0.1:{self.port}/api/classify",
+            data=bytes([255]),
+            headers={"Content-Type": "application/json"},
+        )
+        with self.assertRaises(HTTPError) as caught:
+            urlopen(request, timeout=10)
+        self.assertEqual(caught.exception.code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()
